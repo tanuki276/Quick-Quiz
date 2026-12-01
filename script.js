@@ -12,10 +12,13 @@ const statusMessage = document.getElementById('status-message');
 let integratedDataCache = null; // 統合された全データ（フィルター前）
 
 // ★修正: const から let に変更し、no系をデフォルトに設定
-let currentTotalFiles = 9; 
-let currentFileBaseName = 'no'; 
+let currentTotalFiles = 12;
+let currentFileBaseName = 'no';
 const fileExtension = '.json';
-const basePath = './'; 
+const basePath = './';
+
+// モードごとのファイル数
+const MODE_FILES = { no: 12, mo: 1, st: 1, ct: 5 };
 
 
 // --- イベントリスナーの設定 ---
@@ -40,18 +43,15 @@ searchModeRadios.forEach(radio => {
     });
 });
 
-// ★追加: データソース切り替えイベントリスナー
-if (switchDataBtn) {
-    switchDataBtn.addEventListener('click', function() {
-        if (currentFileBaseName === 'no') {
-            // 'no' 系 -> 'mo' 系 (1ファイル) に切り替え
-            setFileConfiguration('mo', 1);
-        } else {
-            // 'mo' 系 -> 'no' 系 (9ファイル) に切り替え
-            setFileConfiguration('no', 9);
+// データソース切り替えイベントリスナー（モード切替ラジオボタン）
+const dataModeRadios = document.querySelectorAll('input[name="data-mode"]');
+dataModeRadios.forEach(radio => {
+    radio.addEventListener('change', function() {
+        if (this.checked && MODE_FILES[this.value] !== undefined) {
+            setFileConfiguration(this.value, MODE_FILES[this.value]);
         }
     });
-}
+});
 
 
 // --- ファイル設定とデータ読み込み関連関数 ---
@@ -101,9 +101,8 @@ async function loadAndIntegrateJson() {
             if (jsonContent && jsonContent.history_structured_list && Array.isArray(jsonContent.history_structured_list.regions)) {
                  rawDataArray.push(...jsonContent.history_structured_list.regions);
             } else if (Array.isArray(jsonContent)) {
-                 // 以前の形式（カテゴリー形式）の配列データを暫定的に処理する場合はロジックが必要だが、
-                 // 今回はご提供のデータ形式を優先し、エラーとして扱う。
-                 throw new Error(`ファイル「${fileName}」のデータ構造が期待された形式ではありませんでした。`);
+                 // mo系の配列形式（カテゴリー形式）を共通形式へ変換して取り込む
+                 rawDataArray.push(...adaptMoData(jsonContent));
             } else {
                  throw new Error(`ファイル「${fileName}」のデータ構造が期待された形式ではありませんでした (history_structured_listキーが見つかりません)。`);
             }
@@ -281,6 +280,23 @@ function filterData(data, query) {
 }
 
 
+/**
+ * mo系の配列形式データ（[{category_name, list: [{name, capital}]}]）を
+ * 共通形式の regions 配列へ変換する
+ */
+function adaptMoData(categories) {
+    const periods = categories.map(cat => ({
+        upper_level: cat.category_name,
+        middle_level_entities: (cat.list || []).map(item => ({
+            name: item.name,
+            tags: item.capital ? [`所在地: ${item.capital}`] : [],
+            capital: item.capital || ''
+        }))
+    }));
+    return [{ region_id: 'MO', region_name: '日本の都道府県・藩・旧国名', periods }];
+}
+
+
 // adaptPrefectureData はデータ構造の不整合を避けるため削除済
 
 
@@ -333,7 +349,10 @@ function displayData(integratedData) {
             const entitiesList = document.createElement('ul');
             entitiesList.className = 'middle-entities-list';
 
-            period.middle_level_entities.forEach(entity => {
+            // 大規模データ（都市モード等）で描画が固まらないよう、1時代区分あたりの表示上限を設ける
+            const RENDER_LIMIT = 200;
+            const allEntities = period.middle_level_entities;
+            allEntities.slice(0, RENDER_LIMIT).forEach(entity => {
                 const listItem = document.createElement('li');
 
                 const entityName = entity.name || '';
@@ -374,6 +393,13 @@ function displayData(integratedData) {
 
                 entitiesList.appendChild(listItem);
             });
+
+            if (allEntities.length > RENDER_LIMIT) {
+                const noteItem = document.createElement('li');
+                noteItem.className = 'more-entities-note';
+                noteItem.textContent = `…他 ${allEntities.length - RENDER_LIMIT} 件あります（検索で絞り込んでください）`;
+                entitiesList.appendChild(noteItem);
+            }
 
             periodSection.appendChild(entitiesList);
             regionCard.appendChild(periodSection);
